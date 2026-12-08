@@ -1,0 +1,13 @@
+# Only what the web app needs is uploaded: the app, the match JSON files and the 4 trained models.
+/*
+!/.gitignore
+!/.streamlit/
+!/json/
+!/models_ballbyball/
+!/psl_app/
+
+/json/*
+!/json/*.json
+/models_ballbyball/plots/
+__pycache__/
+*.pyc

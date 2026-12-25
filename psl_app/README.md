@@ -4,8 +4,8 @@ An interactive web app for the models trained in `ML_BallByBall_Prediction.ipynb
 
 | Tab | What it predicts |
 |---|---|
-| Batter vs bowler | Chances of a dot, 1, 2/3, 4, 6 or wicket on the next ball, plus expected strike rate, dismissal chance and the real head-to-head record |
-| Team matchup matrix | Heatmaps of expected strike rate and dismissal chance for every batter of one team against every bowler of the other |
+| Batter vs bowler | Chances of a dot, 1, 2/3, 4, 6 or wicket on the next ball, plus expected strike rate, the chance of getting out to that bowler and the real head-to-head record |
+| Team matchup matrix | Heatmaps of expected strike rate and the chance of getting out for every batter of one team against every bowler of the other |
 | Batter innings runs | Predicted runs for each batter against the opposition bowling XI at a venue |
 | Bowler wickets & economy | Predicted wickets and economy for each bowler against the opposition batting XI |
 
@@ -48,7 +48,7 @@ The first visit takes about 15 seconds while the app loads the match files. Afte
 ## Files
 
 - `app.py`: the web interface
-- `psl_core.py`: data loading, history features and predictions, the same code as the notebook. If you change the features in the notebook, make the same change here.
-- `.streamlit/config.toml`: theme
+- `psl_core.py`: data loading, history features and predictions. The notebook imports it for training, so if you change a feature here, re-run the notebook.
+- `.streamlit/config.toml` (in the project folder): theme
 - `requirements.txt`: Python packages
 - `run_app.bat`: one-click launcher for Windows

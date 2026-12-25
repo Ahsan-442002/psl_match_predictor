@@ -36,7 +36,8 @@ def over_input(key, default=11):
 def bar_chart(df, x, y, x_title, fmt, tooltip, height=None, label_fmt=None, sort="-x"):
     base = alt.Chart(df).encode(
         y=alt.Y(f"{y}:N", sort=sort, title=None, axis=alt.Axis(labelLimit=220)),
-        x=alt.X(f"{x}:Q", title=x_title, axis=alt.Axis(format=fmt, grid=True, tickCount=5)),
+        x=alt.X(f"{x}:Q", title=x_title, axis=alt.Axis(format=fmt, grid=True, tickCount=5),
+                scale=alt.Scale(domain=[0, df[x].max() * 1.12])),      # room for the label after the longest bar
         tooltip=tooltip)
     bars = base.mark_bar(color=BLUE, cornerRadiusEnd=4, height={"band": 0.7})
     text = base.mark_text(align="left", dx=4, fontSize=12).encode(text=alt.Text(f"{x}:Q", format=label_fmt or fmt))
@@ -55,7 +56,7 @@ def heatmap(df, value, title, fmt, legend_fmt):
                         legend=alt.Legend(format=legend_fmt, orient="right", gradientLength=180)),
         tooltip=[alt.Tooltip("batter:N", title="Batter"), alt.Tooltip("bowler:N", title="Bowler"),
                  alt.Tooltip("exp_sr:Q", title="Expected strike rate", format=".0f"),
-                 alt.Tooltip("p_out:Q", title="Dismissal chance", format=".1%"),
+                 alt.Tooltip("p_out:Q", title="Out to this bowler", format=".1%"),
                  alt.Tooltip("p_wicket_ball:Q", title="Wicket chance per ball", format=".2%")])
     text = base.mark_text(fontSize=12).encode(
         text=alt.Text(f"{value}:Q", format=fmt),
@@ -76,15 +77,16 @@ with st.sidebar:
     since = E.LATEST - 1 if active_only else None
     st.divider()
     with st.expander("About the models"):
-        mi = E.model_info()
+        scores = "\n".join(f"- **{name}:** {b['model_name']}. Error {b['test']['model']:.2f}, against {b['test']['baseline']:.2f} for always guessing the average"
+                           for name, b in zip(["Ball outcome", "Batter runs", "Bowler wickets", "Bowler economy"], E.bundles.values()))
         st.markdown(
             f"""
-- **Ball outcome:** {mi['ball']}
-- **Batter runs:** {mi['bat']}
-- **Bowler wickets:** {mi['wkt']}
-- **Bowler economy:** {mi['eco']}
+{scores}
 
-Trained in `ML_BallByBall_Prediction.ipynb` and tested on held-out seasons. Each prediction uses every
+Lower is better. The closer the two errors, the less the model adds. Measured on seasons the models had not seen:
+log loss for ball outcomes, average miss for the others.
+
+Trained in `ML_BallByBall_Prediction.ipynb`. Each prediction uses every
 match in the data: career, recent form, phase, venue and head-to-head records. Small samples are shrunk
 toward league averages, so a player with little history gets a prediction close to average.
 
@@ -100,8 +102,10 @@ ALL_PLAYERS = E.all_players()
 
 tab1, tab2, tab3, tab4 = st.tabs(["Batter vs bowler", "Team matchup matrix", "Batter innings runs", "Bowler wickets & economy"])
 
+# Each tab is a fragment: a change inside it re-runs only that tab.
 # ---------------------------------------------------------------- 1. batter vs bowler
-with tab1:
+@st.fragment
+def matchup_tab():
     st.subheader("Next-ball prediction: batter vs bowler")
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -118,7 +122,7 @@ with tab1:
     with c3:
         bb = st.slider("Balls the batter has faced", 0, 60, 10, key="m_bb", help="How set the batter is")
     with c4:
-        balls_n = st.slider("Dismissal window (balls)", 6, 30, 12, key="m_n")
+        balls_n = st.slider("Balls bowled to the batter", 6, 30, 12, key="m_n")
     target = None
     if innings == 2:
         target = st.number_input("Target", 80, 300, E.FIRST_INNINGS_MEDIAN + 1, key="m_tgt")
@@ -126,7 +130,7 @@ with tab1:
     r = E.predict_matchup(batter, bowler, venue, over=over, innings=innings, batter_balls=bb, balls_n=balls_n, target=target)
     m1, m2, m3, m4 = st.columns(4)
     m1.metric("Expected strike rate", f"{r['exp_sr']:.0f}", help="Expected runs per 100 balls in this matchup")
-    m2.metric(f"Dismissal within {balls_n} balls", f"{r['p_out']:.1%}")
+    m2.metric(f"Out to this bowler in {balls_n} balls", f"{r['p_out']:.1%}", help="Run-outs are not counted")
     m3.metric("Wicket chance next ball", f"{r['probs']['W']:.1%}")
     m4.metric("Boundary chance next ball", f"{r['probs']['4'] + r['probs']['6']:.1%}")
 
@@ -156,7 +160,8 @@ with tab1:
                     f"- {bowler}: {wc['balls']:,} balls bowled, economy {wc['econ']:.2f}, wicket {wc['wkt_pct']:.1f}% of balls")
 
 # ---------------------------------------------------------------- 2. team matrix
-with tab2:
+@st.fragment
+def matrix_tab():
     st.subheader("Team matchup matrix: every batter vs every bowler")
     c1, c2, c3 = st.columns(3)
     with c1:
@@ -171,7 +176,7 @@ with tab2:
     with c2:
         over_x = over_input("x_over", 11)
     with c3:
-        balls_x = st.slider("Dismissal window (balls)", 6, 30, 12, key="x_n")
+        balls_x = st.slider("Balls bowled to the batter", 6, 30, 12, key="x_n")
 
     d_bat, d_bowl = E.default_matrix_players(bat_team, bowl_team)
     with st.expander("Choose the players (defaults: each team's most recent XI)"):
@@ -183,18 +188,19 @@ with tab2:
         M = E.matchup_matrix(sel_bat, sel_bowl, venue_x, over=over_x, innings=innings_x, balls_n=balls_x)
         st.markdown(f"**Expected strike rate**: {bat_team} batters vs {bowl_team} bowlers, over {over_x + 1}")
         st.altair_chart(heatmap(M, "exp_sr", "Strike rate", ".0f", ".0f"), width="content")
-        st.markdown(f"**Chance of dismissal within {balls_x} balls**")
-        st.altair_chart(heatmap(M, "p_out", "Dismissal chance", ".0%", ".0%"), width="content")
+        st.markdown(f"**Chance of getting out to the bowler within {balls_x} balls** (run-outs not counted)")
+        st.altair_chart(heatmap(M, "p_out", "Out to bowler", ".0%", ".0%"), width="content")
         with st.expander("Table view"):
             st.dataframe(M.rename(columns={"batter": "Batter", "bowler": "Bowler", "exp_sr": "Expected SR",
-                                           "p_out": f"Dismissal chance ({balls_x} balls)", "p_wicket_ball": "Wicket chance per ball"}),
+                                           "p_out": f"Out to bowler ({balls_x} balls)", "p_wicket_ball": "Wicket chance per ball"}),
                          hide_index=True, width="stretch",
                          column_config={"Expected SR": st.column_config.NumberColumn(format="%.0f"),
-                                        f"Dismissal chance ({balls_x} balls)": st.column_config.NumberColumn(format="percent"),
+                                        f"Out to bowler ({balls_x} balls)": st.column_config.NumberColumn(format="percent"),
                                         "Wicket chance per ball": st.column_config.NumberColumn(format="percent")})
 
 # ---------------------------------------------------------------- 3. batter innings
-with tab3:
+@st.fragment
+def batter_tab():
     st.subheader("Predicted innings runs vs the opposition bowling XI")
     c1, c2, c3, c4 = st.columns([1, 1, 1, 0.7])
     with c1:
@@ -223,7 +229,8 @@ with tab3:
                                     ["Predicted runs", "Career runs/inns", "Last-10 runs/inns", "Career SR", "SR vs this XI", "Attack economy"]})
 
 # ---------------------------------------------------------------- 4. bowler match
-with tab4:
+@st.fragment
+def bowler_tab():
     st.subheader("Predicted wickets and economy vs the opposition batting XI")
     c1, c2, c3, c4 = st.columns([1, 1, 1, 0.7])
     with c1:
@@ -249,6 +256,9 @@ with tab4:
         else:
             W = W.sort_values("Predicted wickets", ascending=False)
             st.markdown(f"**{team_w} bowlers vs {opp_w} at {venue_w}**")
+            wt, et = E.bundles["wkt"]["test"], E.bundles["eco"]["test"]
+            st.caption(f"Rough estimates. Average miss on past matches: {wt['model']:.2f} wickets (always guessing the average: "
+                       f"{wt['baseline']:.2f}) and {et['model']:.2f} runs per over (guessing: {et['baseline']:.2f}).")
             tip = [alt.Tooltip("Bowler:N"), alt.Tooltip("Predicted wickets:Q", format=".2f"),
                    alt.Tooltip("Predicted economy:Q", format=".2f"), alt.Tooltip("Career economy:Q", format=".2f"),
                    alt.Tooltip("Balls vs this XI:Q"), alt.Tooltip("Wickets vs this XI:Q")]
@@ -260,7 +270,12 @@ with tab4:
             with r_:
                 st.markdown("Predicted economy (runs per over, lower is better)")
                 st.altair_chart(bar_chart(W, "Predicted economy", "Bowler", "Economy", ".0f", tip, label_fmt=".2f",
-                                          sort=W["Bowler"].tolist()), width="stretch")
+                                          sort="x"), width="stretch")
             st.dataframe(W, hide_index=True, width="stretch",
                          column_config={c: st.column_config.NumberColumn(format="%.2f") for c in
                                         ["Predicted wickets", "Predicted economy", "Career wkts/match", "Career economy", "Economy vs this XI"]})
+
+
+for tab, content in [(tab1, matchup_tab), (tab2, matrix_tab), (tab3, batter_tab), (tab4, bowler_tab)]:
+    with tab:
+        content()

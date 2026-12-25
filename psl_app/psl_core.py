@@ -1,8 +1,7 @@
 """Data loading, history features and predictions for the PSL ball-by-ball web app.
 
-This is the feature code from ML_BallByBall_Prediction.ipynb, without the training part. It rebuilds the
-history tables from the match files and uses the models the notebook saved in models_ballbyball/.
-Keep the feature code here in step with the notebook: the models expect exactly these features.
+Rebuilds the history tables from the match files and uses the models saved in models_ballbyball/.
+ML_BallByBall_Prediction.ipynb trains those models on the features built here: after changing a feature, re-run it.
 """
 import csv
 import json
@@ -19,9 +18,9 @@ JSON_DIR = BASE_DIR / "json"
 CSV_PATH = BASE_DIR / "csv"
 MODEL_DIR = BASE_DIR / "models_ballbyball"
 
-TEST_SEASONS = [2025, 2026]   # same as the notebook: league priors come from the seasons before these
-K_BALLS = 30
-K_INNS = 5
+TEST_SEASONS = [2025, 2026]   # held-out final test in the notebook; league priors come from the seasons before these
+K_BALLS = 30                  # shrinkage strength for per-ball rates (in balls)
+K_INNS = 5                    # shrinkage strength for per-innings/per-match rates
 
 MODEL_FILES = {"ball": "ball_outcome_batter_vs_bowler", "bat": "batter_runs_vs_bowling_xi",
                "wkt": "bowler_wickets_vs_batting_xi", "eco": "bowler_economy_vs_batting_xi"}
@@ -29,7 +28,7 @@ MODEL_FILES = {"ball": "ball_outcome_batter_vs_bowler", "bat": "batter_runs_vs_b
 BOWLER_WICKETS = {"bowled", "caught", "lbw", "stumped", "caught and bowled", "hit wicket"}
 NOT_DISMISSAL = {"retired hurt", "retired not out"}
 DELIVERY_COLS = ["match_id", "innings", "over", "seq", "batting_team", "bowling_team", "batter", "non_striker", "bowler",
-                 "runs_batter", "extras", "wides", "noballs", "byes", "legbyes", "penalty", "wicket_kind", "player_out", "target"]
+                 "runs_batter", "extras", "wides", "noballs", "byes", "legbyes", "penalty", "wicket_kind", "player_out", "target", "chase_balls"]
 
 VENUE_ALIASES = {"National Bank Cricket Arena": "National Stadium", "Zayed Cricket Stadium": "Sheikh Zayed Stadium"}
 VENUE_CITY = {"Gaddafi Stadium": "Lahore", "National Stadium": "Karachi", "Rawalpindi Cricket Stadium": "Rawalpindi",
@@ -73,6 +72,8 @@ def parse_json_match(path):
         team = inn["team"]
         opp = next((t for t in teams if t != team), None)
         target = inn.get("target", {}).get("runs")
+        ovs = inn.get("target", {}).get("overs", 20)         # fewer than 20 when rain shortens the chase
+        chase_balls = int(ovs) * 6 + round(ovs % 1 * 10)     # 9.4 overs = 9 overs and 4 balls
         seq = 0
         for ov in inn.get("overs", []):
             for dl in ov["deliveries"]:
@@ -80,7 +81,7 @@ def parse_json_match(path):
                 rows.append((mid, inn_no, ov["over"], seq, team, opp, dl["batter"], dl["non_striker"], dl["bowler"],
                              dl["runs"]["batter"], dl["runs"]["extras"], ex.get("wides", 0), ex.get("noballs", 0),
                              ex.get("byes", 0), ex.get("legbyes", 0), ex.get("penalty", 0),
-                             wk.get("kind"), wk.get("player_out"), target))
+                             wk.get("kind"), wk.get("player_out"), target, chase_balls))
                 seq += 1
     people = [(pid, name, match["date"]) for name, pid in info.get("registry", {}).get("people", {}).items()]
     return match, rows, people
@@ -179,6 +180,7 @@ def load_csv_source(path):
     raw[["wicket_kind", "player_out"]] = raw[["wicket_kind", "player_out"]].replace({"": None}).where(
         raw[["wicket_kind", "player_out"]].notna(), None)
     raw["target"] = np.nan
+    raw["chase_balls"] = 120       # shortcut: CSV files do not say when rain shortens a chase, use JSON for those matches
 
     matches = []
     for mid, g in raw.groupby("match_id", sort=False):
@@ -240,12 +242,13 @@ def _weighted(values, weights, default):
 class PSLEngine:
     """Loads the data once, builds the history tables, and answers prediction queries."""
 
-    def __init__(self):
+    def __init__(self, load_models=True):
         self._load()
         self._situation()
         self._ball_tables()
         self._innings_tables()
-        self._models()
+        if load_models:              # the notebook trains them, so it starts without
+            self._models()
 
     # ----- data
     def _load(self):
@@ -308,12 +311,29 @@ class PSLEngine:
         D["is_pp"] = (D["phase"] == "powerplay").astype(int) * D["legal"]
         D["is_death"] = (D["phase"] == "death").astype(int) * D["legal"]
 
+        # 2nd-innings target (from the file, or first-innings total + 1 when missing)
+        first_total = D[D["innings"] == 1].groupby("match_id")["total_runs"].sum() + 1
+        D["target"] = pd.to_numeric(D["target"], errors="coerce")
+        D["target"] = np.where(D["innings"] == 2, D["target"].fillna(D["match_id"].map(first_total)), np.nan)
+
+        # match situation BEFORE this ball
         g = D.groupby(["match_id", "innings"])
         D["team_runs_before"] = g["total_runs"].cumsum() - D["total_runs"]
         D["wkts_before"] = g["any_wicket"].cumsum() - D["any_wicket"]
+        legal_before = g["legal"].cumsum() - D["legal"]
+        # shortcut: a 1st innings always counts as 20 overs, the files do not record when one was shortened
+        D["balls_left"] = (np.where(D["innings"] == 2, D["chase_balls"], 120) - legal_before).clip(lower=1)
+        D["crr"] = D["team_runs_before"] * 6 / legal_before.clip(lower=1)
+        D["is_chase"] = (D["innings"] == 2).astype(int)
+        D["runs_needed"] = np.where(D["is_chase"] == 1, D["target"] - D["team_runs_before"], 0)
+        D["rrr"] = np.where(D["is_chase"] == 1, D["runs_needed"] * 6 / D["balls_left"], 0)
+        gb = D.groupby(["match_id", "innings", "batter"])
+        D["bat_balls_before"] = gb["faced"].cumsum() - D["faced"]
+        D["bat_runs_before"] = gb["runs_batter"].cumsum() - D["runs_batter"]
         gw = D.groupby(["match_id", "innings", "bowler"])
         D["bowl_balls_before"] = gw["legal"].cumsum() - D["legal"]
         D["bowl_runs_before"] = gw["bowler_runs"].cumsum() - D["bowler_runs"]
+        D["bowl_wkts_before"] = gw["is_wkt_bowler"].cumsum() - D["is_wkt_bowler"]
         D["outcome"] = np.select(
             [D["dismissal"] == 1, D["runs_batter"] == 0, D["runs_batter"] == 1, D["runs_batter"].isin([2, 3]),
              D["runs_batter"].isin([4, 5])], ["W", "0", "1", "2", "4"], "6")
@@ -336,7 +356,7 @@ class PSLEngine:
                   "dot": tr_f.bat_dot.sum() / len(tr_f), "bnd": tr_f.boundary.sum() / len(tr_f),
                   "econ": tr_d.bowler_runs.sum() / tr_d.legal.sum(), "wkt": tr_d.is_wkt_bowler.sum() / tr_d.legal.sum(),
                   "bdot": tr_d.bowl_dot.sum() / tr_d.legal.sum(), "bbnd": tr_d.boundary.sum() / tr_d.legal.sum()}
-        # expected batter runs of each outcome class, from the training seasons (as in the notebook)
+        # expected batter runs of each outcome class, from the training seasons
         rv = tr_f.groupby("outcome")["runs_batter"].mean().to_dict()
         rv["W"] = 0.0
         self.RUN_VALUE = rv
@@ -358,19 +378,24 @@ class PSLEngine:
         self.XI = xi
 
         META = ["match_id", "match_order", "season", "venue", "innings", "batting_team", "bowling_team"]
-        appear = pd.concat([D[["match_id", "innings", "seq", "batter"]].rename(columns={"batter": "player"}),
-                            D[["match_id", "innings", "seq", "non_striker"]].rename(columns={"non_striker": "player"})])
-        pos = appear.groupby(["match_id", "innings", "player"])["seq"].min().groupby(level=[0, 1]).rank(method="first")
+        # everyone at the crease has an innings, even without facing a ball; the striker ranks ahead of the non-striker
+        strike = D[META + ["batter", "runs_batter", "faced"]].assign(arrive=D["seq"] * 2)
+        other = D[META + ["non_striker"]].rename(columns={"non_striker": "batter"}).assign(runs_batter=0, faced=0, arrive=D["seq"] * 2 + 1)
         outs = D[D["any_wicket"] == 1].groupby(["match_id", "innings", "player_out"]).size().clip(upper=1)
-        bat_inn = faced.groupby(META + ["batter"]).agg(runs=("runs_batter", "sum"), balls=("one", "sum")).reset_index()
-        bat_inn["position"] = [pos.get((m, i, b), 6) for m, i, b in zip(bat_inn.match_id, bat_inn.innings, bat_inn.batter)]
+        bat_inn = (pd.concat([strike, other]).groupby(META + ["batter"])
+                   .agg(runs=("runs_batter", "sum"), balls=("faced", "sum"), arrive=("arrive", "min")).reset_index())
+        bat_inn["position"] = bat_inn.groupby(["match_id", "innings"])["arrive"].rank()
         bat_inn["out"] = [int(outs.get((m, i, b), 0)) for m, i, b in zip(bat_inn.match_id, bat_inn.innings, bat_inn.batter)]
         bat_inn["is30"] = (bat_inn["runs"] >= 30).astype(int)
         bat_inn["one"] = 1
         bowl_m = D.groupby(META + ["bowler"]).agg(legal=("legal", "sum"), runs=("bowler_runs", "sum"),
                                                   wkts=("is_wkt_bowler", "sum"), dots=("bowl_dot", "sum"),
                                                   pp=("is_pp", "sum"), death=("is_death", "sum")).reset_index()
+        bowl_m["economy"] = bowl_m["runs"] * 6 / bowl_m["legal"].clip(lower=1)
         bowl_m["one"] = 1
+        bat_inn["opp_xi"] = [xi.get((m, t), []) for m, t in zip(bat_inn.match_id, bat_inn.bowling_team)]
+        bowl_m["opp_xi"] = [xi.get((m, t), []) for m, t in zip(bowl_m.match_id, bowl_m.batting_team)]
+        self.bat_inn, self.bowl_m = bat_inn, bowl_m      # one row per innings / per bowler and match: the training tables
 
         INN_SPEC = dict(inns=("one", "sum"), runs=("runs", "sum"), balls=("balls", "sum"), outs=("out", "sum"),
                         is30=("is30", "sum"), pos=("position", "sum"))
@@ -406,7 +431,7 @@ class PSLEngine:
             self.bundles[k] = joblib.load(f)
         self.CLASSES = list(self.bundles["ball"]["model"].classes_)
 
-    # ----- feature builders (identical to the notebook)
+    # ----- feature builders (used for training and for predictions)
     def ball_history_features(self, left):
         G, F = self.G, pd.DataFrame(index=left.index)
         b = asof(left, self.BAT, ["batter"], "b")
@@ -527,9 +552,6 @@ class PSLEngine:
         if mids.empty:
             raise ValueError(f"Team '{team}' not found")
         return self.XI.get((mids.iloc[-1], team), [])
-
-    def model_info(self):
-        return {k: b["model_name"] for k, b in self.bundles.items()}
 
     # ----- predictions
     def matchup_frame(self, pairs, venue, over=10, innings=1, batter_balls=10, target=None):

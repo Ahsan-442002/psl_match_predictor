@@ -1,7 +1,7 @@
 """Data loading, history features and predictions for the PSL ball-by-ball web app.
 
 Rebuilds the history tables from the match files and uses the models saved in models_ballbyball/.
-ML_BallByBall_Prediction.ipynb trains those models on the features built here: after changing a feature, re-run it.
+The training notebook (not in the repository) builds those models on the features here: after changing a feature, re-run it.
 """
 import csv
 import json
@@ -427,7 +427,7 @@ class PSLEngine:
         for k, name in MODEL_FILES.items():
             f = MODEL_DIR / f"{name}.joblib"
             if not f.exists():
-                raise FileNotFoundError(f"Model file not found: {f}. Run ML_BallByBall_Prediction.ipynb to create it.")
+                raise FileNotFoundError(f"Model file not found: {f}. Download it from the repository or retrain the models.")
             self.bundles[k] = joblib.load(f)
         self.CLASSES = list(self.bundles["ball"]["model"].classes_)
 

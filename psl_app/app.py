@@ -86,7 +86,7 @@ with st.sidebar:
 Lower is better. The closer the two errors, the less the model adds. Measured on seasons the models had not seen:
 log loss for ball outcomes, average miss for the others.
 
-Trained in `ML_BallByBall_Prediction.ipynb`. Each prediction uses every
+Each prediction uses every
 match in the data: career, recent form, phase, venue and head-to-head records. Small samples are shrunk
 toward league averages, so a player with little history gets a prediction close to average.
 

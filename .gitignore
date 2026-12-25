@@ -1,6 +1,7 @@
-# Only what the web app needs is uploaded: the app, the match JSON files and the 4 trained models.
+# Only what the web app needs is uploaded: the app, the match JSON files and the 4 trained models, plus the README.
 /*
 !/.gitignore
+!/README.md
 !/.streamlit/
 !/json/
 !/models_ballbyball/

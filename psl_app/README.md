@@ -1,6 +1,6 @@
 # PSL Matchup Predictor (web app)
 
-An interactive web app for the models trained in `ML_BallByBall_Prediction.ipynb`. It has four tabs:
+An interactive web app for the PSL prediction models. It has four tabs:
 
 | Tab | What it predicts |
 |---|---|
@@ -42,7 +42,7 @@ The first visit takes about 15 seconds while the app loads the match files. Afte
 ## After a new season
 
 1. Add the new match files to `json/` (or `csv/`).
-2. Re-run `ML_BallByBall_Prediction.ipynb` to retrain and save the models.
+2. Re-run the training notebook (not included in this repository) to retrain and save the models.
 3. Restart the app (or push to GitHub, if it is deployed).
 
 ## Files

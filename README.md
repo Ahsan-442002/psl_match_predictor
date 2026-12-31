@@ -2,18 +2,18 @@
 
 A web app that uses machine learning to predict Pakistan Super League (PSL) cricket matchups: what happens on the next ball, how many runs a batter will score, and how many wickets a bowler will take.
 
-It is built on ball-by-ball data from 357 PSL matches (February 2016 to May 2026, 83,749 deliveries).
+It is built on ball-by-ball data from 357 PSL matches (February 2016 to May 2026, 83,749 deliveries), provided by [Cricsheet](https://cricsheet.org).
 
 ## What the app does
 
 | Tab | What you get |
 |---|---|
-| **Batter vs bowler** | The chance of a dot, 1, 2 or 3, four, six or wicket on the next ball, the expected strike rate, the chance of getting out to that bowler, and the real head-to-head record |
-| **Team matchup matrix** | Heatmaps comparing every batter in one team with every bowler in the other |
-| **Batter innings runs** | Predicted runs for each batter against the opposition's bowling at a chosen venue |
-| **Bowler wickets & economy** | Predicted wickets and economy for each bowler against the opposition's batting |
+| **Matchup** | The chance of a dot, 1, 2 or 3, four, six or wicket on the next ball, the expected strike rate, the chance of getting out to that bowler, and the real head-to-head record |
+| **Heatmap** | Expected strike rate, or the chance of getting out, for every batter in one team against every bowler in the other |
+| **Batter runs** | Expected runs, the usual range and the chance of 30 or more for each batter, against the opposition's bowling at a chosen venue |
+| **Bowlers** | The chance of 0, 1, and 2 or more wickets for each bowler, and expected runs per over against the opposition's batting |
 
-You choose the players, teams, venue and innings. For the two ball-by-ball tabs you can also choose the over. Teams start with the XI from their most recent match in the data, and you can change it.
+You choose the players, teams, venue and innings. For the two ball-by-ball tabs you can also choose the over. Each team offers its 2026 squad (the auction list, updated with who actually played) and starts with the XI from its most recent match. Turn off "Only active players" to choose anyone in the data.
 
 ## Run it on your computer
 
@@ -75,7 +75,7 @@ The models were trained on the 2016 to 2024 seasons, then tested on 2025 and 202
 Cricket is hard to predict, so these are modest gains:
 
 - **Batter runs** shows the clearest improvement, but still misses by about 15 runs on average.
-- **Bowler wickets** does no better than guessing the average on this measure. Treat it as a rough guide.
+- **Bowler wickets** does no better than guessing the average on this measure. Treat it as a rough guide. The predictions come from the bowler's own record: they don't change with the opposition or the innings, and barely with the venue.
 - **Bowler economy** is only slightly better than guessing.
 
 ### Limits
@@ -95,7 +95,10 @@ models_ballbyball/    the 4 trained models
 psl_app/
   app.py              the web interface
   psl_core.py         data loading, model inputs and predictions
+  squads.py           2026 squads from the auction list
+  player_names.py     Full names shown in the app
   test_psl_core.py    checks for the data loading and innings records
+  test_app.py         clicks through the app and checks its limits and warnings
   requirements.txt    Python packages
   run_app.bat         Windows shortcut (needs a Miniconda environment named python_ml)
 ```
@@ -106,6 +109,7 @@ To run the checks:
 
 ```
 python psl_app/test_psl_core.py
+python psl_app/test_app.py
 ```
 
 ## Use the predictions in Python

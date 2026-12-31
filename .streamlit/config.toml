@@ -1,7 +1,12 @@
 [theme]
-base = "light"
-primaryColor = "#257de0"
-textColor = "#191919"
+base = "dark"
+primaryColor = "#3ddc84"
+backgroundColor = "#0b1511"
+secondaryBackgroundColor = "#13211b"
+borderColor = "#24382f"
+textColor = "#f2f7f4"
+font = "Barlow:https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap"
+headingFont = "'Barlow Condensed':https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap"
 
 [server]
 headless = true

@@ -4,10 +4,10 @@ An interactive web app for the PSL prediction models. It has four tabs:
 
 | Tab | What it predicts |
 |---|---|
-| Batter vs bowler | Chances of a dot, 1, 2/3, 4, 6 or wicket on the next ball, plus expected strike rate, the chance of getting out to that bowler and the real head-to-head record |
-| Team matchup matrix | Heatmaps of expected strike rate and the chance of getting out for every batter of one team against every bowler of the other |
-| Batter innings runs | Predicted runs for each batter against the opposition bowling XI at a venue |
-| Bowler wickets & economy | Predicted wickets and economy for each bowler against the opposition batting XI |
+| Matchup | Chances of a dot, 1, 2/3, 4, 6 or wicket on the next ball, plus expected strike rate, the chance of getting out to that bowler and the real head-to-head record |
+| Heatmap | Expected strike rate and the chance of getting out for every batter of one team against every bowler of the other |
+| Batter runs | Expected runs, the usual range and the chance of 30 or more for each batter against the opposition bowling XI at a venue |
+| Bowlers | The chance of 0, 1, and 2 or more wickets for each bowler (from his own record), and expected runs per over against the opposition batting XI |
 
 ## Run it on your PC
 
@@ -42,13 +42,17 @@ The first visit takes about 15 seconds while the app loads the match files. Afte
 ## After a new season
 
 1. Add the new match files to `json/` (or `csv/`).
-2. Re-run the training notebook (not included in this repository) to retrain and save the models.
-3. Restart the app (or push to GitHub, if it is deployed).
+2. Re-run the training notebook (not included in this repository) to retrain and save the models, then measure `RUN_RANGES` in `psl_core.py` again.
+3. Put the new auction list in `squads.py`, and add full names for new players listed by initials to `player_names.py`.
+4. Restart the app (or push to GitHub, if it is deployed).
 
 ## Files
 
 - `app.py`: the web interface
 - `psl_core.py`: data loading, history features and predictions. The notebook imports it for training, so if you change a feature here, re-run the notebook.
 - `.streamlit/config.toml` (in the project folder): theme
+- `squads.py`: squads from the auction list
+- `player_names.py`: full names shown in the app, because the match files use initials
+- `test_psl_core.py`, `test_app.py`: checks for the engine and the app
 - `requirements.txt`: Python packages
 - `run_app.bat`: one-click launcher for Windows

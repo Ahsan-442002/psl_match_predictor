@@ -5,12 +5,15 @@ The training notebook (not in the repository) builds those models on the feature
 """
 import csv
 import json
+import math
 import os
 from pathlib import Path
 
 import joblib
 import numpy as np
 import pandas as pd
+
+from squads import AUCTION, AUCTION_SEASON
 
 # The project folder holding json/, csv/ and models_ballbyball/ (the parent of this app folder by default).
 BASE_DIR = Path(os.environ.get("PSL_DATA_DIR", Path(__file__).resolve().parent.parent))
@@ -42,6 +45,26 @@ CSV_ALIASES = {"striker": "batter", "batsman": "batter", "runs_off_bat": "runs_b
                "extra_runs": "extras", "total_extras": "extras", "runs_extras": "extras", "id": "match_id"}
 
 OUTCOME_LABELS = {"0": "Dot", "1": "1 run", "2": "2 or 3 runs", "4": "Four", "6": "Six", "W": "Wicket"}
+
+# How batters really scored in 2025 and 2026, by predicted runs (model trained on earlier seasons). Measure again after retraining.
+# predicted below, middle half of real scores (low, high), share who reached 30
+RUN_RANGES = [(10, 1, 7, 0.03), (15, 1, 18, 0.13), (20, 4, 25, 0.20), (25, 6, 33, 0.31), (30, 8, 48, 0.44), (math.inf, 8, 45, 0.44)]
+
+
+def run_range(predicted):
+    return next(r[1:] for r in RUN_RANGES if predicted < r[0])
+
+
+def wicket_chances(average):
+    """Chance of 0, 1, and 2 or more wickets (Poisson) from the predicted average."""
+    m = max(float(average), 0.0)
+    none = math.exp(-m)
+    return none, m * none, 1 - none - m * none
+
+
+def max_spell_balls(over):
+    """Most balls one bowler can still bowl from this over (0-19) on, capped at 18: nobody bowls two overs in a row."""
+    return min(18, 6 * ((21 - over) // 2))
 
 
 def norm_venue(v):
@@ -553,6 +576,26 @@ class PSLEngine:
             raise ValueError(f"Team '{team}' not found")
         return self.XI.get((mids.iloc[-1], team), [])
 
+    def batting_records(self):
+        """Real career totals, not the adjusted rates the models use."""
+        t = self.bat_inn.groupby("batter").agg(inns=("one", "sum"), runs=("runs", "sum"), balls=("balls", "sum"))
+        return t.assign(per_inns=t.runs / t.inns, sr=100 * t.runs / t.balls.where(t.balls > 0))
+
+    def bowling_records(self):
+        t = self.bowl_m.groupby("bowler").agg(matches=("one", "sum"), wkts=("wkts", "sum"), runs=("runs", "sum"), legal=("legal", "sum"))
+        return t.assign(econ=6 * t.runs / t.legal.where(t.legal > 0))
+
+    def squads(self):
+        """Each team's current squad: the auction list, plus later signings, with players who moved listed where they last played."""
+        now = self.matches[self.matches["season"] == self.LATEST]
+        team_of = {p: t for t, ps in AUCTION.items() for p in ps} if self.LATEST == AUCTION_SEASON else {}
+        for m in now.itertuples():
+            team_of.update({p: t for t in m.teams for p in self.XI.get((m.match_id, t), [])})
+        squads = {t: [] for t in self.teams()}
+        for p, t in sorted(team_of.items()):
+            squads[t].append(p)
+        return squads
+
     # ----- predictions
     def matchup_frame(self, pairs, venue, over=10, innings=1, batter_balls=10, target=None):
         st = self.TYPICAL.loc[(innings, over)]
@@ -588,15 +631,16 @@ class PSLEngine:
                 "bowler_career": {"balls": int(X.bowl_balls[0]), "econ": float(X.bowl_econ[0]),
                                   "wkt_pct": float(X.bowl_wkt_pct[0])}}
 
-    def default_matrix_players(self, batting_team, bowling_team, min_bowl_balls=120):
+    def default_matrix_players(self, batting_team, bowling_team):
         batters = [p for p in self.latest_xi(batting_team) if p in self.bat_balls.index][:8]
-        bowlers = [p for p in self.latest_xi(bowling_team) if self.bowl_balls.get(p, 0) >= min_bowl_balls][:7]
+        last = self.D[self.D["bowling_team"] == bowling_team]
+        bowlers = last.loc[last["match_order"] == last["match_order"].max(), "bowler"].unique().tolist()
         return batters, bowlers
 
-    def matchup_matrix(self, batters, bowlers, venue, over=10, innings=1, balls_n=12):
+    def matchup_matrix(self, batters, bowlers, venue, over=10, innings=1, balls_n=12, batter_balls=10):
         b = self.bundles["ball"]
         pairs = [(x, y) for x in batters for y in bowlers]
-        P = b["model"].predict_proba(self.matchup_frame(pairs, venue, over, innings)[b["features"]])
+        P = b["model"].predict_proba(self.matchup_frame(pairs, venue, over, innings, batter_balls)[b["features"]])
         pw = P[:, self.CLASSES.index("W")]
         sr = P @ np.array([self.RUN_VALUE[c] for c in self.CLASSES]) * 100
         return pd.DataFrame({"batter": [p[0] for p in pairs], "bowler": [p[1] for p in pairs],
